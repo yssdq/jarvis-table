@@ -1,0 +1,5 @@
+"Hey Jarvis" wake word models from openWakeWord by David Scripka
+https://github.com/dscripka/openWakeWord
+Copied unchanged from https://github.com/dnavarrom/openwakeword_wasm
+The pre-trained wake word model is licensed CC BY-NC-SA 4.0: personal, non-commercial use only.
+https://creativecommons.org/licenses/by-nc-sa/4.0/
