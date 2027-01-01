@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en-GB"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Jarvis table chart</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 30%,#0b3a5c,#01050d 70%);color:#d8f8ff;font:18px/1.4 system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#top,#bot{position:fixed;left:0;right:0;padding:14px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;pointer-events:none}#top{top:0}#bot{bottom:0}
+button{pointer-events:auto;font:inherit;min-height:46px;padding:8px 16px;border:1px solid #35e0ff;border-radius:4px;background:#35e0ff22;color:#d8f8ff;cursor:pointer}button[aria-pressed=true],#ar{background:#35e0ff;color:#032030}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid #fff}
+#msg{width:100%;text-align:center}
+</style>
+<canvas id="c" aria-label="3D stock chart. Drag to turn, scroll or pinch to zoom."></canvas>
+<div id="top"><button id="ar" disabled>Checking headset…</button><div id="msg">Sample prices, not real. Drag to turn, scroll or pinch to zoom.</div></div>
+<div id="bot"></div>
+<script>
+const COS=['Apple','Nvidia','Tesla','Amazon','Google','Tesco'],SPANS=['1 hour','1 day','1 week','1 month','1 year'];
+let co='Apple',span='1 month',data=[],fc=[],hover=-1;
+const $=i=>document.getElementById(i),cv=$('c'),gl=cv.getContext('webgl2',{alpha:true,antialias:true,premultipliedAlpha:true,xrCompatible:true});
+if(!gl){$('msg').textContent='This browser can’t show 3D graphics.';throw new Error('no webgl2')}
+
+/* ---------- maths (column-major matrices) ---------- */
+const mul=(a,b)=>{const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=a[k*4+r]*b[c*4+k];return o};
+const pt=(m,p,w=1)=>[0,1,2].map(r=>m[r]*p[0]+m[4+r]*p[1]+m[8+r]*p[2]+m[12+r]*w);
+const sub=(a,b)=>a.map((x,i)=>x-b[i]),add=(a,b)=>a.map((x,i)=>x+b[i]),sc=(a,s)=>a.map(x=>x*s),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],len=a=>Math.hypot(...a),norm=a=>sc(a,1/(len(a)||1));
+const rigidInv=m=>{const o=new Float32Array(16);for(let r=0;r<3;r++)for(let c=0;c<3;c++)o[c*4+r]=m[r*4+c];const t=[m[12],m[13],m[14]];for(let r=0;r<3;r++)o[12+r]=-(o[r]*t[0]+o[4+r]*t[1]+o[8+r]*t[2]);o[15]=1;return o};
+const yawTurn=(p,a)=>[p[0]*Math.cos(a)+p[2]*Math.sin(a),p[1],p[2]*Math.cos(a)-p[0]*Math.sin(a)];
+/* chart pose: local units are 1 wide; scale turns them into metres */
+const chart={p:[0,0,0],yaw:0,s:.6};
+const model=()=>{const c=Math.cos(chart.yaw)*chart.s,n=Math.sin(chart.yaw)*chart.s;return new Float32Array([c,0,-n,0,0,chart.s,0,0,n,0,c,0,...chart.p,1])};
+const toLocal=(p,w=1)=>sc(yawTurn(w?sub(p,chart.p):p,-chart.yaw),1/chart.s);
+
+/* ---------- GL ---------- */
+const prog=(v,f)=>{const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,f]]){const h=gl.createShader(t);gl.shaderSource(h,'#version 300 es\nprecision highp float;\n'+s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(h));gl.attachShader(p,h)}gl.bindAttribLocation(p,0,'a');gl.bindAttribLocation(p,1,'b');gl.linkProgram(p);return p};
+const PC=prog('in vec3 a;in vec4 b;uniform mat4 m;out vec4 c;void main(){c=b;gl_Position=m*vec4(a,1.);}','in vec4 c;out vec4 o;void main(){o=vec4(c.rgb*c.a,c.a);}');
+const PT=prog('in vec3 a;in vec2 b;uniform mat4 m;out vec2 u;void main(){u=b;gl_Position=m*vec4(a,1.);}','in vec2 u;uniform sampler2D t;out vec4 o;void main(){o=texture(t,u);if(o.a<.01)discard;}');
+class Mesh{constructor(){this.v=[];this.n=0;this.buf=gl.createBuffer();this.vao=gl.createVertexArray();gl.bindVertexArray(this.vao);gl.bindBuffer(gl.ARRAY_BUFFER,this.buf);gl.enableVertexAttribArray(0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(0,3,gl.FLOAT,false,28,0);gl.vertexAttribPointer(1,4,gl.FLOAT,false,28,12)}
+tri(a,b,c,x,y=x,z=x){this.v.push(...a,...x,...b,...y,...c,...z)}quad(a,b,c,d,x,y=x){this.tri(a,b,c,x,x,y);this.tri(a,c,d,x,y,y)}
+bar(a,b,t,c){const d=norm(sub(b,a)),u=norm(cross(d,Math.abs(d[1])>.9?[1,0,0]:[0,1,0])),w=cross(d,u),k=[[1,1],[1,-1],[-1,-1],[-1,1]].map(([i,j])=>add(sc(u,i*t),sc(w,j*t)));for(let i=0;i<4;i++){const e=k[i],f=k[(i+1)%4],g=.8+.2*(i%2);this.quad(add(a,e),add(b,e),add(b,f),add(a,f),[c[0]*g,c[1]*g,c[2]*g,c[3]])}}
+up(){gl.bindBuffer(gl.ARRAY_BUFFER,this.buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(this.v),gl.DYNAMIC_DRAW);this.n=this.v.length/7;this.v=[]}draw(){if(this.n){gl.bindVertexArray(this.vao);gl.drawArrays(gl.TRIANGLES,0,this.n)}}}
+const solid=new Mesh(),glass=new Mesh(),mark=new Mesh(),rays=new Mesh();
+/* text boards: centre, half-right and half-up vectors */
+const tv=gl.createVertexArray(),tb=gl.createBuffer();gl.bindVertexArray(tv);gl.bindBuffer(gl.ARRAY_BUFFER,tb);gl.enableVertexAttribArray(0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(0,3,gl.FLOAT,false,20,0);gl.vertexAttribPointer(1,2,gl.FLOAT,false,20,12);
+function board(text,c,w,h,o={}){const k=document.createElement('canvas');k.height=96;k.width=Math.round(96*w/h);const x=k.getContext('2d');if(o.act){x.fillStyle=o.on?'#35e0ff':'rgba(8,60,88,.85)';x.fillRect(0,0,k.width,96);x.strokeStyle='#35e0ff';x.lineWidth=5;x.strokeRect(2,2,k.width-4,92)}
+x.fillStyle=o.on?'#032030':o.color||'#d8f8ff';x.font='600 '+(o.act?50:62)+'px system-ui,sans-serif';x.textBaseline='middle';x.textAlign=o.align||'center';x.fillText(text,o.align==='left'?6:o.align==='right'?k.width-6:k.width/2,50,k.width-12);
+const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,k);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+return{t,c,r:[w/2,0,0],u:sc(o.tilt?[0,.64,-.768]:[0,1,0],h/2),act:o.act}}
+function drawBoard(b){const q=(i,j,u,v)=>[...add(b.c,add(sc(b.r,i),sc(b.u,j))),u,v];gl.bindVertexArray(tv);gl.bindBuffer(gl.ARRAY_BUFFER,tb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([...q(-1,-1,0,1),...q(1,-1,1,1),...q(-1,1,0,0),...q(1,1,1,0)]),gl.DYNAMIC_DRAW);gl.bindTexture(gl.TEXTURE_2D,b.t);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
+function hitBoard(b,o,d){const n=cross(b.r,b.u),k=dot(d,n);if(Math.abs(k)<1e-9)return null;const t=dot(sub(b.c,o),n)/k;if(t<0)return null;const q=sub(add(o,sc(d,t)),b.c);return Math.abs(dot(q,b.r))<=dot(b.r,b.r)&&Math.abs(dot(q,b.u))<=dot(b.u,b.u)?t:null}
+
+/* ---------- sample prices. Replace sample() to use real ones ---------- */
+function sample(name,len){let h=2166136261;for(const c of name+len)h=Math.imul(h^c.charCodeAt(0),16777619);const rnd=()=>{h=Math.imul(h^h>>>15,2246822519);h=Math.imul(h^h>>>13,3266489917);return((h^=h>>>16)>>>0)/4294967296};const vol=[.002,.005,.014,.016,.05][SPANS.indexOf(len)],out=[100+rnd()*200],bias=(rnd()-.45)*vol*.5;for(let i=1;i<26;i++)out.push(out[i-1]*Math.exp(bias+(rnd()+rnd()+rnd()-1.5)*1.6*vol));return out}
+/* half the recent average drift, plus a range from recent ups and downs */
+function project(v){const n=v.length-1,m=Math.log(v[n]/v[0])/n;let q=0;for(let i=1;i<=n;i++)q+=(Math.log(v[i]/v[i-1])-m)**2;const sd=Math.sqrt(q/(n-1));return[...Array(9)].map((_,k)=>{const mid=v[n]*Math.exp(m*.5*k),w=Math.exp(sd*Math.sqrt(k));return{mid,lo:mid/w,hi:mid*w}})}
+const num=n=>n.toFixed(2);let boards=[],tip=null,X,Y;
+const UP=[.3,1,.63,1],DN=[1,.3,.42,1],CY=[.21,.88,1];
+function build(){data=sample(co,span);fc=project(data);hover=-1;for(const b of boards)gl.deleteTexture(b.t);if(tip){gl.deleteTexture(tip.t);tip=null}
+const all=data.concat(fc.flatMap(f=>[f.lo,f.hi])),lo=Math.min(...all),hi=Math.max(...all),N=data.length-1;X=i=>-.46+i/(N+8)*.92;Y=v=>.05+(v-lo)/(hi-lo)*.4;
+for(let i=0;i<=10;i++){solid.bar([-.5+i*.1,0,-.12],[-.5+i*.1,0,.12],.0009,[...CY,1]);if(i<=4)solid.bar([-.5,0,-.12+i*.06],[.5,0,-.12+i*.06],.0009,[...CY,1])}
+glass.quad([-.5,-.002,-.12],[.5,-.002,-.12],[.5,-.002,.12],[-.5,-.002,.12],[.03,.25,.38,.45]);
+for(let i=1;i<=N;i++){const a=[X(i-1),Y(data[i-1]),0],b=[X(i),Y(data[i]),0],c=data[i]>=data[i-1]?UP:DN;solid.bar(a,b,.0042,c);for(const z of[-.03,.03]){const s=z*1.0;glass.quad([a[0],a[1],s],[b[0],b[1],s],[b[0],0,s],[a[0],0,s],[c[0],c[1],c[2],.3],[c[0],c[1],c[2],.02])}glass.quad([a[0],a[1],-.03],[b[0],b[1],-.03],[b[0],b[1],.03],[a[0],a[1],.03],[c[0],c[1],c[2],.4])}
+const P=[.75,.68,1];for(let k=1;k<9;k++){const a=fc[k-1],b=fc[k],x=X(N+k-1),y=X(N+k);glass.quad([x,Y(a.hi),0],[y,Y(b.hi),0],[y,Y(b.lo),0],[x,Y(a.lo),0],[...P,.28]);if(k%2)solid.bar([x,Y(a.mid),0],[y,Y(b.mid),0],.0028,[...P,1])}
+for(let i=0;i<4;i++){const v=lo+(hi-lo)*i/3;glass.bar([-.5,Y(v),-.031],[.5,Y(v),-.031],.0007,[...CY,.5])}
+const c=(data[N]/data[0]-1)*100,f=fc[8],lean=(f.mid/data[N]-1)/(f.hi/f.mid-1||1);
+boards=[board(`${co}  ${c>=0?'▲ up':'▼ down'} ${Math.abs(c).toFixed(2)}%  ${span}`,[0,.56,0],.9,.062,{color:c>=0?'#4dffa0':'#ff6b81'}),board('SAMPLE PRICES, NOT REAL',[0,.51,0],.5,.03,{color:'#ffcf7a'}),board(`Pattern lean: ${lean>.25?'up':lean<-.25?'down':'unclear'}, often wrong`,[0,.476,0],.5,.03,{color:'#d3c8ff'})];
+for(let i=0;i<4;i++){const v=lo+(hi-lo)*i/3;boards.push(board(num(v),[-.575,Y(v),0],.13,.034,{align:'right'}))}
+COS.forEach((n,i)=>boards.push(board(n,[-.415+i*.166,-.03,.2],.155,.052,{tilt:1,on:n===co,act:()=>{co=n;build()}})));
+SPANS.forEach((n,i)=>boards.push(board(n,[-.415+i*.166,-.07,.25],.155,.052,{tilt:1,on:n===span,act:()=>{span=n;build()}})));boards.push(board('Reset',[.415,-.07,.25],.155,.052,{tilt:1,act:()=>place(true)}));
+solid.up();glass.up();mark.up();document.querySelectorAll('#bot button').forEach(b=>b.setAttribute('aria-pressed',b.textContent===co||b.textContent===span))}
+function setHover(i){if(i===hover)return;hover=i;if(tip){gl.deleteTexture(tip.t);tip=null}if(i>=0){const N=data.length-1,f=i>N?fc[i-N]:null,y=Y(f?f.mid:data[i]),x=X(i);mark.bar([x,0,.032],[x,y,.032],.0012,[1,1,1,1]);mark.bar([x-.007,y,.0],[x+.007,y,0],.007,[1,1,1,1]);tip=board(f?`${num(f.lo)} to ${num(f.hi)}`:num(data[i]),[Math.max(-.38,Math.min(.38,x)),y+.04,.04],f?.24:.14,.04)}mark.up()}
+
+/* ---------- pointing ---------- */
+const inBox=(o,d)=>{let a=0,b=1e9;const L=[-.55,-.01,-.15],H=[.55,.6,.15];for(let i=0;i<3;i++){const k=1/(d[i]||1e-9),p=(L[i]-o[i])*k,q=(H[i]-o[i])*k;a=Math.max(a,Math.min(p,q));b=Math.min(b,Math.max(p,q))}return a<=b?a:null};
+function aim(o,d){const lo=toLocal(o),ld=toLocal(d,0);let best=null;for(const b of boards)if(b.act){const t=hitBoard(b,lo,ld);if(t!=null&&(!best||t<best.t))best={t,act:b.act}}if(best)return best;const t=inBox(lo,ld);if(t==null)return null;const z=Math.abs(ld[2])>1e-6?-lo[2]/ld[2]:t,x=lo[0]+ld[0]*z,i=Math.round((x+.46)/.92*(data.length+7));return{t,i:i>=0&&i<data.length+8?i:-1}}
+
+/* ---------- drawing ---------- */
+function scene(vp,ar){const m=mul(vp,model());gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.enable(gl.DEPTH_TEST);gl.useProgram(PC);const u=gl.getUniformLocation(PC,'m');gl.depthMask(true);gl.uniformMatrix4fv(u,false,m);solid.draw();mark.draw();if(ar){gl.uniformMatrix4fv(u,false,vp);rays.draw();gl.uniformMatrix4fv(u,false,m)}gl.depthMask(false);glass.draw();gl.useProgram(PT);gl.uniformMatrix4fv(gl.getUniformLocation(PT,'m'),false,m);for(const b of boards)drawBoard(b);if(tip)drawBoard(tip);gl.depthMask(true)}
+const clear=()=>{gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)};
+
+/* ---------- flat preview ---------- */
+const cam={yaw:.45,pitch:.3,dist:1.9};let session=null;const ptr=new Map();let moved=0;
+function camera(){const a=cv.width/cv.height,f=1/Math.tan(.45)*Math.min(1,a/1.1),P=new Float32Array([f/a,0,0,0,0,f,0,0,0,0,-1.002,-1,0,0,-.02,0]),z=norm([Math.sin(cam.yaw)*Math.cos(cam.pitch),Math.sin(cam.pitch),Math.cos(cam.yaw)*Math.cos(cam.pitch)]),x=norm(cross([0,1,0],z)),y=cross(z,x),e=add([0,.2*chart.s,0],sc(z,cam.dist*chart.s));return{P,f,a,x,y,z,e,V:rigidInv(new Float32Array([...x,0,...y,0,...z,0,...e,1]))}}
+function flat(){if(session)return;const k=Math.min(devicePixelRatio||1,2),w=Math.round(innerWidth*k),h=Math.round(innerHeight*k);if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);clear();const c=camera();scene(mul(c.P,c.V),false);requestAnimationFrame(flat)}
+const rayAt=e=>{const c=camera(),x=(e.clientX/innerWidth*2-1)*c.a/c.f,y=(1-e.clientY/innerHeight*2)/c.f;return aim(c.e,norm(add(add(sc(c.x,x),sc(c.y,y)),sc(c.z,-1))))};
+const zoom=k=>cam.dist=Math.max(.35,Math.min(5,cam.dist*k));
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);if(ptr.size===1)moved=0};
+cv.onpointermove=e=>{const o=ptr.get(e.pointerId);if(!o){const h=rayAt(e);setHover(h&&h.i!=null?h.i:-1);return}const n=[e.clientX,e.clientY];if(ptr.size===1){cam.yaw-=(n[0]-o[0])*.007;cam.pitch=Math.max(-.1,Math.min(1.4,cam.pitch+(n[1]-o[1])*.006))}else{const q=[...ptr].find(([i])=>i!==e.pointerId)[1];zoom(Math.hypot(o[0]-q[0],o[1]-q[1])/(Math.hypot(n[0]-q[0],n[1]-q[1])||1))}moved+=Math.hypot(n[0]-o[0],n[1]-o[1]);ptr.set(e.pointerId,n)};
+cv.onpointerup=e=>{ptr.delete(e.pointerId);if(moved<8){const h=rayAt(e);if(h&&h.act)h.act();else setHover(h&&h.i!=null?h.i:-1)}};cv.onpointercancel=e=>ptr.delete(e.pointerId);cv.onwheel=e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.001))};
+for(const[L,f]of[[COS,n=>co=n],[SPANS,n=>span=n]])for(const n of L){const b=document.createElement('button');b.textContent=n;b.onclick=()=>{f(n);build()};$('bot').append(b)}
+
+/* ---------- in your room ---------- */
+let ref=null,head=null,placed=false,wait=0,tables=[];const src=new Map();let grab=null;
+/* stand on the nearest table Quest knows about, otherwise float in front of you */
+function place(force){if(!session){cam.yaw=.45;cam.pitch=.3;cam.dist=1.9;return}if(!head||placed&&!force)return;const h=[head[12],head[13],head[14]],f=norm([-head[8],0,-head[10]]),near=tables.filter(t=>len(sub(t,h))<2.5).sort((a,b)=>len(sub(a,h))-len(sub(b,h)))[0];chart.p=near?add(near,[0,.07,0]):add(add(h,sc(f,.85)),[0,-.45,0]);chart.yaw=Math.atan2(h[0]-chart.p[0],h[2]-chart.p[2]);chart.s=.6;grab=null;placed=true}
+const held=()=>[...src.values()].filter(s=>s.down&&s.m),pos=s=>[s.m[12],s.m[13],s.m[14]];
+function regrab(){const h=held();if(!h.length){grab=null;return}if(h.length===1){grab={one:h[0],off:pt(rigidInv(h[0].m),chart.p)};return}const a=pos(h[0]),b=pos(h[1]),d=sub(b,a);grab={a:h[0],b:h[1],d:Math.max(.03,len(d)),ang:Math.atan2(d[0],d[2]),mid:sc(add(a,b),.5),p:[...chart.p],yaw:chart.yaw,s:chart.s}}
+function drag(){if(!grab)return;if(grab.one){chart.p=pt(grab.one.m,grab.off);return}const a=pos(grab.a),b=pos(grab.b),d=sub(b,a),s=Math.max(.12,Math.min(8,grab.s*len(d)/grab.d)),t=Math.atan2(d[0],d[2])-grab.ang;chart.s=s;chart.yaw=grab.yaw+t;chart.p=add(sc(add(a,b),.5),sc(yawTurn(sub(grab.p,grab.mid),t),s/grab.s))}
+function press(e){const s=src.get(e.inputSource);if(!s||!s.m)return;const h=aim(pos(s),norm([-s.m[8],-s.m[9],-s.m[10]]));if(h&&h.act&&!held().length){h.act();return}if(h||held().length){s.down=true;regrab()}}
+function release(e){const s=src.get(e.inputSource);if(s&&s.down){s.down=false;regrab()}}
+function room(t,frame){if(!session)return;session.requestAnimationFrame(room);const pose=frame.getViewerPose(ref);if(!pose)return;head=pose.transform.matrix;
+if(frame.detectedPlanes){tables=[];for(const p of frame.detectedPlanes){if(p.orientation&&p.orientation!=='horizontal')continue;const q=frame.getPose(p.planeSpace,ref);if(!q)continue;const m=q.transform.matrix;if(p.semanticLabel?/table|desk/.test(p.semanticLabel):m[13]>.4&&m[13]<1.2)tables.push([m[12],m[13],m[14]])}}
+if(!placed&&(tables.length||++wait>60))place();
+const live=new Set(session.inputSources);for(const k of src.keys())if(!live.has(k)){const was=src.get(k).down;src.delete(k);if(was)regrab()}
+for(const i of live){let s=src.get(i);if(!s)src.set(i,s={down:false,m:null});const q=frame.getPose(i.targetRaySpace,ref);if(q)s.m=new Float32Array(q.transform.matrix)}
+drag();let hv=-1;for(const s of src.values()){if(!s.m)continue;const o=pos(s),d=norm([-s.m[8],-s.m[9],-s.m[10]]),h=aim(o,d);if(h&&h.i>=0&&!s.down)hv=h.i;const e=add(o,sc(d,h?h.t*chart.s:.5));rays.bar(o,e,.0012,h||s.down?[1,1,1,1]:[...CY,1]);if(h)rays.bar(add(e,[0,-.005,0]),add(e,[0,.005,0]),.005,[1,1,1,1])}rays.up();if(!grab)setHover(hv);
+const L=session.renderState.baseLayer;gl.bindFramebuffer(gl.FRAMEBUFFER,L.framebuffer);clear();for(const v of pose.views){const r=L.getViewport(v);gl.viewport(r.x,r.y,r.width,r.height);scene(mul(v.projectionMatrix,v.transform.inverse.matrix),true)}}
+async function enter(){if(session){session.end();return}let s;$('ar').disabled=true;try{s=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['local-floor'],optionalFeatures:['plane-detection','hand-tracking']});await gl.makeXRCompatible();s.updateRenderState({baseLayer:new XRWebGLLayer(s,gl)});ref=await s.requestReferenceSpace('local-floor');
+s.addEventListener('selectstart',press);s.addEventListener('selectend',release);s.addEventListener('end',()=>{session=null;src.clear();grab=null;tables=[];chart.p=[0,0,0];chart.yaw=0;chart.s=.6;setHover(-1);$('ar').textContent='Put chart in my room';requestAnimationFrame(flat)});
+placed=false;wait=0;head=null;session=s;$('ar').textContent='Leave';s.requestAnimationFrame(room)}catch(x){if(s)s.end().catch(()=>{});$('msg').textContent='Couldn’t start mixed reality ('+(x.name||'error')+'). Allow the headset’s permission request and try again.'}finally{$('ar').disabled=false}}
+$('ar').onclick=enter;
+(async()=>{let ok=false;try{ok=!!navigator.xr&&await navigator.xr.isSessionSupported('immersive-ar')}catch(x){}$('ar').disabled=!ok;$('ar').textContent=ok?'Put chart in my room':'Open this page on your Quest for mixed reality'})();
+build();flat();
+</script></html>
