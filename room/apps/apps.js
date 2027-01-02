@@ -43,7 +43,7 @@ const hud2 = new Thing({ off: true, make(o) { o.frame(.36, .13); const a = A.act
 const showHud = (b, s, l) => { const a = A.act; if (!a || a.big === b && a.small === s && a.line === l) return; a.big = b; a.small = s; a.line = l; hud2.build(); };
 function startAct(a) { if (!session) { go(A.view, 'Put Jarvis in your room first, then start.'); return false; } stopAct(); if (LAB.S.open) LAB.open(false); A.act = a; for (const p of POPS()) p.off = true; if (chart && !chart.moved && !chart.off) { A.chart = true; chart.off = true; } placeHud(); hud2.build(); menu.build(); deskSync(); return true; }
 function stopAct(say1) { const a = A.act; if (!a) return; A.act = null; hud2.off = true; ADD.hold = 0; if (a.stop) a.stop(say1); if (A.chart) { A.chart = false; chart.off = false; } menu.build(); deskSync(); }
-function placeHud() { if (A.act) { show(hud2, 0, -.17, .72); hud2.off = false; } }
+function placeHud() { if (A.act) { show(hud2, 0, -.27, .72); hud2.off = false; } }
 const B0 = ADD.busy, C0 = ADD.close, P0 = ADD.place, O0 = ADD.press, R0 = ADD.open; ADD.busy = () => B0() || !!A.act; ADD.close = () => { C0(); stopAct(); }; ADD.place = () => { P0(); placeHud(); }; ADD.open = () => { stopAct(); R0(); }; ADD.press = (s, h) => !!(h && h.o.drone) || O0(s, h);
 ADD.apps = () => { if (!hub.off && A.view === 'home') hub.off = true; else go('home'); };
 let t0 = 0, hadS = null;
