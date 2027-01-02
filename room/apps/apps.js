@@ -35,7 +35,7 @@ ADD.pops.push(hub);
 function go(v, msg = '') { A.view = v; A.msg = msg; A.page = 0; hub.build(); if (hub.off) pop(hub, true); }
 const note = m => { A.msg = m; hub.build(); };
 const typed = (f) => { typeFor = f; typer.build(); pop(typer, true); };
-VIEW.home = (o, btn) => { const L = [['Briefing', () => briefing(true)], ['Protocols'], ['Notes'], ['Memory'], ['Tutor'], ['Practice money', () => { go('Practice money'); prices2(); }], ['Target practice'], ['Workout'], ['Fly'], ['Build a suit', () => { go('Build a suit'); model(); }], ['What is this?'], ['What if', () => { hub.off = true; ADD.open && ADD.open(); }]]; L.forEach(([n, f], i) => btn(n, -.2115 + (i % 4) * .141, .155 - Math.floor(i / 4) * .15, .132, .14, f || (() => go(n)), false, n, true)); };
+VIEW.home = (o, btn) => { const L = [['Briefing', () => briefing(true)], ['Protocols'], ['Notes'], ['Memory'], ['Tutor'], ['Practice money', () => { go('Practice money'); prices2(); }], ['Target practice'], ['Workout'], ['Fly'], ['Build a suit', () => { go('Build a suit'); model(); }], ['What is this?'], ['What if', () => { hub.off = true; ADD.open && ADD.open(); }], ['Cinema']].filter(x => x[1] || VIEW[x[0]]); L.forEach(([n, f], i) => btn(n, -.2345 + (i % 5) * .11725, .155 - Math.floor(i / 5) * .137, .111, .128, f || (() => go(n)), false, n, true)); };
 const pager = (btn, n, per) => { if (n > per) btn('More', .2, -.235, .14, .042, () => { A.page = (A.page + 1) % Math.ceil(n / per); hub.build(); }); };
 
 /* ---------- one activity at a time, with a small read-out ---------- */
@@ -178,6 +178,6 @@ Object.assign(DO, {
 });
 ADD.rules.push(() => `briefing (for good morning, or a summary of the day); protocol (arg: name; ready ones: ${[...Object.keys(READY), ...Object.keys(A.prot)].join(', ')}); make_protocol (arg: name|step:arg;step:arg, using only these steps: ${Object.keys(STEP).join(', ')}); remember (arg: the fact as a short sentence about the user, keeping any date as day and month); forget (arg: what to forget, or everything); note (arg: the note’s words; a floating note they can stick anywhere); pin (arg: tasks, today, markets or travel); learn (arg: topic; a lesson with a quiz, for teach me or help me study); drones (target practice game); workout (arg: squats per set|sets); fly (arg: a place, or empty; flying over the map); design_suit; identify (arg: their question about something they are holding or looking at); practice_trade (arg: buy or sell|company|dollars or all; pretend money only); stop_activity; apps (shows the apps screen).`);
 ADD.facts.push(() => (A.mem.length ? ' The user asked you to remember: ' + A.mem.slice(0, 40).join('; ') + '.' : '') + (Object.keys(A.cash.h).length ? ' Practice money, pretend: ' + $2(worth()) + ' in total, holding ' + Object.keys(A.cash.h).map(nameOf).join(', ') + '.' : '') + (A.act ? ' An activity is running.' : ''));
-window.APPS = { A, VIEW, go, hub, hud2, briefing, briefText, soon, protocol, makeProtocol, remember, forget, addPin, unpin, live, learn, lesson, LESSON, trade, drones, workout, fly, restyle, identify, photo, stopAct, quatOf };
+window.APPS = { A, tell, note, VIEW, go, hub, hud2, briefing, briefText, soon, protocol, makeProtocol, remember, forget, addPin, unpin, live, learn, lesson, LESSON, trade, drones, workout, fly, restyle, identify, photo, stopAct, quatOf };
 menu.build();
 })();
