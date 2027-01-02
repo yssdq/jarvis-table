@@ -35,7 +35,7 @@ ADD.pops.push(hub);
 function go(v, msg = '') { A.view = v; A.msg = msg; A.page = 0; hub.build(); if (hub.off) pop(hub, true); }
 const note = m => { A.msg = m; hub.build(); };
 const typed = (f) => { typeFor = f; typer.build(); pop(typer, true); };
-VIEW.home = (o, btn) => { const L = [['Briefing', () => briefing(true)], ['Protocols'], ['Notes'], ['Memory'], ['Tutor'], ['Practice money', () => { go('Practice money'); prices2(); }], ['Target practice'], ['Workout'], ['Fly'], ['Build a suit', () => { go('Build a suit'); model(); }], ['What is this?'], ['What if', () => { hub.off = true; ADD.open && ADD.open(); }], ['Cinema']].filter(x => x[1] || VIEW[x[0]]); L.forEach(([n, f], i) => btn(n, -.2345 + (i % 5) * .11725, .155 - Math.floor(i / 5) * .137, .111, .128, f || (() => go(n)), false, n, true)); };
+VIEW.home = (o, btn) => { const L = [['Briefing', () => briefing(true)], ['Protocols'], ['Notes'], ['Memory'], ['Tutor'], ['Practice money', () => { go('Practice money'); prices2(); }], ['Target practice'], ['Workout'], ['Fly'], ['Build a suit', () => { go('Build a suit'); model(); }], ['What is this?'], ['What if', () => { hub.off = true; ADD.open && ADD.open(); }], ['Library'], ['Cinema']].filter(x => x[1] || VIEW[x[0]]); L.forEach(([n, f], i) => btn(n, -.2345 + (i % 5) * .11725, .155 - Math.floor(i / 5) * .137, .111, .128, f || (() => go(n)), false, n, true)); };
 const pager = (btn, n, per) => { if (n > per) btn('More', .2, -.235, .14, .042, () => { A.page = (A.page + 1) % Math.ceil(n / per); hub.build(); }); };
 
 /* ---------- one activity at a time, with a small read-out ---------- */
