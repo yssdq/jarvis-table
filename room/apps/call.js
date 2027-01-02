@@ -42,8 +42,8 @@ ADD.each.push(ms => {
     if (hold[s] >= 1) { hold[s] = 0; begin(s, worn[s] || fav(), ARM, 'hold'); say('Incoming, sir.'); }
   }
   for (const w of ['left', 'right', 'body']) { const C = CALL[w]; if (!C) continue; const st = C.st, up1 = now9 - st.seen < 200, H = w === 'body' ? null : seen(w), flying = Object.keys(st.air);
-    if (w === 'body') { if (worn.all !== st.n) { CALL.body = null; continue; } if (!body.b && now9 - st.hadAt > 6000) { CALL.body = null; say('I can’t see your body, sir, so I’ve sent the sleeves.'); continue; } } 
-    st.gap -= dt; if (st.want.length && st.gap <= 0 && (w === 'body' ? body.b : H)) { const first = !Object.keys(st.on).length && !flying.length; if (st.more === 'auto' ? true : first ? true : !flying.length && out(H)) { launch(st); st.gap = st.more === 'auto' ? .38 : GAP; } }
+    if (w === 'body') { if (worn.all !== st.n) { CALL.body = null; continue; } if (!(body.b && body.b.hips) && now9 - st.hadAt > 6000) { CALL.body = null; say('I can’t see your body, sir, so I’ve sent the sleeves.'); continue; } } 
+    st.gap -= dt; if (st.want.length && st.gap <= 0 && (w === 'body' ? body.b && body.b.hips && body.b['left-arm-upper'] && body.b['right-arm-upper'] : H)) { const first = !Object.keys(st.on).length && !flying.length; if (st.more === 'auto' ? true : first ? true : !flying.length && out(H)) { launch(st); st.gap = st.more === 'auto' ? .38 : GAP; } }
     /* put your hand down and the rest stays away */
     if (st.more === 'hold' && !flying.length && st.on.glove && H && !out(H)) { st.low = (st.low || 0) + dt; if (st.low > .6) st.want = []; } else st.low = 0;
     for (const g of flying) { const q = st.air[g]; if (q.goal && up1) q.u += dt / FLY; if (q.p) { const c = glow(st.n), v = q.was ? sub(q.p, q.was) : [0, 0, 0]; for (let i = 0; i < 9; i++) fx.v.push(...sub(q.p, sc(v, i * .8)), ...sc(c, (.55 - i * .055) * (1 - .85 * Math.min(1, q.u))), (.07 - i * .006) * (1 - .7 * Math.min(1, q.u))); q.was = q.p; } if (q.u >= 1 && q.goal) landed(st, g, q); }
